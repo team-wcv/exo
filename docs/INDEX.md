@@ -13,6 +13,7 @@ records verified coverage and separate open acceptance work.
 - [API reference](api.md)
 - [Fleet operations](../ops/team-wcv/README.md)
 - [Bigbrain deployment](../ops/team-wcv/bigbrain/README.md)
+- [Twins inference on/off and automatic startup](../ops/team-wcv/bigbrain/twins-control.md)
 - [Control-delivery repair](../ops/team-wcv/bigbrain/control-delivery-20261124.md)
 - [Local-agent verification closeout and follow-ups](../ops/team-wcv/bigbrain/local-agent-service-verification-20261124.md)
 
