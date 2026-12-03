@@ -301,7 +301,23 @@ def main() -> int:
         if args.dry_run:
             command += " --dry-run"
         result = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, command],
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=8",
+                # The operator aliases use .local; mDNS resolution can outlast
+                # ConnectTimeout when a Twin sleeps after caffeinate exits.
+                "-o",
+                f"Hostname=wc-{host}.taile43e67.ts.net",
+                "-o",
+                "ServerAliveInterval=5",
+                "-o",
+                "ServerAliveCountMax=2",
+                host,
+                command,
+            ],
             input=source,
             text=True,
             capture_output=True,

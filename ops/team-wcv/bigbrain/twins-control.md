@@ -28,7 +28,10 @@ promise that a model is already loaded or inference-ready.
 Run `status` to inspect both the saved mode and actual loaded/disabled state of
 every managed job. With no prior `off`, `on` leaves the existing policy alone.
 The command contacts the Twins through the operator's existing `smbp`/`smbpt`
-SSH aliases using noninteractive authentication. An unreachable host produces a
+SSH aliases using noninteractive authentication, overriding their `.local`
+hostname with the existing `wc-smbp.taile43e67.ts.net` and
+`wc-smbpt.taile43e67.ts.net` names. This avoids slow mDNS resolution after sleep;
+it affects operator SSH only, never EXO/RDMA traffic. An unreachable host produces a
 nonzero exit; it cannot be disabled remotely until it is reachable. Other host
 results remain visible. Retry `off` after reconnecting to finish a partial stop.
 
@@ -37,6 +40,10 @@ Twin until a successful resume. A local lock prevents concurrent controls.
 Repeated `off` never replaces that original snapshot. Failed operations retain
 the snapshot for retry; inspect `status` before recovering. Do not remove the
 snapshot to work around a changed job inventory. No privileged files are used.
+
+After `bootout`, the controller waits up to 30 seconds for launchd to remove the
+job before verifying shutdown. A successful `bootout` can otherwise briefly
+leave `loaded:true` and produce a false incomplete-shutdown report.
 
 Install a reviewed copy of `twins_control.py` in a durable release directory on
 the operator Mac and link it as `~/.local/bin/exo-twins`. It sends its own source
