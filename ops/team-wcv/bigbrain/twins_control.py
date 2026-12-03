@@ -300,30 +300,38 @@ def main() -> int:
         command = "/usr/bin/python3 - --local " + args.action
         if args.dry_run:
             command += " --dry-run"
-        result = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=8",
-                # The operator aliases use .local; mDNS resolution can outlast
-                # ConnectTimeout when a Twin sleeps after caffeinate exits.
-                "-o",
-                f"Hostname=wc-{host}.taile43e67.ts.net",
-                "-o",
-                "ServerAliveInterval=5",
-                "-o",
-                "ServerAliveCountMax=2",
-                host,
-                command,
-            ],
-            input=source,
-            text=True,
-            capture_output=True,
-            timeout=420,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "ssh",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ConnectTimeout=8",
+                    # The operator aliases use .local; mDNS resolution can outlast
+                    # ConnectTimeout when a Twin sleeps after caffeinate exits.
+                    "-o",
+                    f"Hostname=wc-{host}.taile43e67.ts.net",
+                    "-o",
+                    "ServerAliveInterval=5",
+                    "-o",
+                    "ServerAliveCountMax=2",
+                    host,
+                    command,
+                ],
+                input=source,
+                text=True,
+                capture_output=True,
+                timeout=420,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            failed = True
+            print(
+                f"{host}: SSH operation failed: {error}; continuing to next Twin",
+                file=sys.stderr,
+            )
+            continue
         print(f"{host}:\n{result.stdout or result.stderr}", flush=True)
         if result.returncode:
             failed = True

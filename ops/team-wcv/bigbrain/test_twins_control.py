@@ -1,7 +1,9 @@
 """Exercise persistent operator intent without stopping real inference."""
 
 import importlib.util
+import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -132,6 +134,45 @@ class TwinsControlTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unrecognized job"):
             self.run_action("on")
         self.assertEqual(self.manager.events, [])
+
+
+class RemoteControlTests(unittest.TestCase):
+    def test_ssh_timeout_still_processes_other_twin(self):
+        for action in ("off", "on", "status"):
+            with (
+                self.subTest(action=action),
+                patch.object(tc.sys, "argv", ["exo-twins", action]),
+                patch.object(tc.sys, "stdout", io.StringIO()),
+                patch.object(tc.sys, "stderr", io.StringIO()),
+                patch.object(
+                    tc.subprocess,
+                    "run",
+                    side_effect=[
+                        subprocess.TimeoutExpired("ssh", 420),
+                        subprocess.CompletedProcess("ssh", 0, stdout="ok", stderr=""),
+                    ],
+                ) as run,
+            ):
+                self.assertEqual(tc.main(), 1)
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[1].args[0][-2], "smbp")
+
+    def test_ssh_launch_error_still_processes_other_twin(self):
+        with (
+            patch.object(tc.sys, "argv", ["exo-twins", "status"]),
+            patch.object(tc.sys, "stdout", io.StringIO()),
+            patch.object(tc.sys, "stderr", io.StringIO()),
+            patch.object(
+                tc.subprocess,
+                "run",
+                side_effect=[
+                    OSError("SSH unavailable"),
+                    subprocess.CompletedProcess("ssh", 0, stdout="ok", stderr=""),
+                ],
+            ) as run,
+        ):
+            self.assertEqual(tc.main(), 1)
+            self.assertEqual(run.call_count, 2)
 
 
 class LaunchdStopTests(unittest.TestCase):
