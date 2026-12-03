@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "twins_control", Path(__file__).with_name("twins_control.py")
@@ -131,6 +132,41 @@ class TwinsControlTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unrecognized job"):
             self.run_action("on")
         self.assertEqual(self.manager.events, [])
+
+
+class LaunchdStopTests(unittest.TestCase):
+    def test_bootout_waits_for_delayed_job_removal(self):
+        manager = tc.Launchd()
+        with (
+            patch.object(
+                manager, "loaded", side_effect=[True, True, True, False]
+            ) as loaded,
+            patch.object(manager, "run") as run,
+            patch.object(tc.time, "sleep") as sleep,
+        ):
+            manager.stop(tc.EXO)
+        run.assert_called_once_with("bootout", f"{manager.domain}/{tc.EXO}")
+        self.assertEqual(loaded.call_count, 4)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_stuck_job_reports_failure_after_bounded_wait(self):
+        manager = tc.Launchd()
+        with (
+            patch.object(manager, "loaded", return_value=True),
+            patch.object(manager, "run"),
+            patch.object(tc.time, "monotonic", side_effect=[100, 131]),
+            self.assertRaisesRegex(RuntimeError, "still loaded 30 seconds"),
+        ):
+            manager.stop(tc.EXO)
+
+    def test_already_stopped_job_is_not_booted_out_again(self):
+        manager = tc.Launchd()
+        with (
+            patch.object(manager, "loaded", return_value=False),
+            patch.object(manager, "run") as run,
+        ):
+            manager.stop(tc.EXO)
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

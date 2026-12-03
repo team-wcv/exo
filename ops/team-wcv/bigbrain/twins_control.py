@@ -15,6 +15,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -121,6 +122,16 @@ class Launchd:
     def stop(self, label: str) -> None:
         if self.loaded(label):
             self.run("bootout", f"{self.domain}/{label}")
+            # bootout can return while launchd still reports the terminating
+            # job. Wait for removal before checking the final paused state.
+            deadline = time.monotonic() + 30
+            while self.loaded(label):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"{label} is still loaded 30 seconds after bootout; "
+                        "automatic startup stays disabled; inspect status and retry off"
+                    )
+                time.sleep(0.25)
 
     def start(self, label: str, plist: Path) -> None:
         if not self.loaded(label):
