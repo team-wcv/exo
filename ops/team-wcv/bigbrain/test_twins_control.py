@@ -210,5 +210,99 @@ class LaunchdStopTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class CiHostKeepAwakeTests(unittest.TestCase):
+    """wc-smbpt is also a CI host: off must leave it awake, on hands back to EXO."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.home = Path(self.temporary.name)
+        agents = self.home / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        # wc-smbpt's real set: no dock gate (that is wc-smbp's), Laguna fallback deployed.
+        labels = [label for label in tc.STOP_ORDER if label != tc.GATE]
+        for label in labels:
+            if label != tc.FALLBACK:
+                (agents / f"{label}.plist").touch()
+        fallback = self.home / ".orchestraitor/deployments/laguna-fallback-20261117"
+        fallback.mkdir(parents=True)
+        (fallback / f"{tc.FALLBACK}.plist").touch()
+        (agents / f"{tc.KEEPAWAKE}.plist").touch()
+        (self.home / ".config/exo").mkdir(parents=True)
+        self.manager = FakeLaunchd([*labels, tc.KEEPAWAKE])
+        # Installed but parked while EXO's caffeinate holds the host.
+        self.manager.flags[tc.KEEPAWAKE] = True
+        self.manager.running.discard(tc.KEEPAWAKE)
+
+    def test_off_holds_the_host_awake_before_any_exo_job_stops(self):
+        result = tc.control("off", self.manager, self.home)
+        self.assertEqual(result["mode"], "off")
+        self.assertEqual(
+            result["ci_host_keepawake"], {"disabled": False, "loaded": True}
+        )
+        start = self.manager.events.index(("start", tc.KEEPAWAKE))
+        first_stop = next(
+            i for i, event in enumerate(self.manager.events) if event[0] == "stop"
+        )
+        self.assertLess(start, first_stop)
+        self.assertNotIn(
+            tc.KEEPAWAKE,
+            json.loads((self.home / ".config/exo/twins-control.json").read_text())[
+                "previous"
+            ],
+        )
+
+    def test_on_releases_the_keepawake_only_after_exo_is_loaded(self):
+        tc.control("off", self.manager, self.home)
+        self.manager.events.clear()
+        result = tc.control("on", self.manager, self.home)
+        self.assertEqual(result["mode"], "automatic")
+        self.assertEqual(
+            result["ci_host_keepawake"], {"disabled": True, "loaded": False}
+        )
+        self.assertLess(
+            self.manager.events.index(("start", tc.EXO)),
+            self.manager.events.index(("stop", tc.KEEPAWAKE)),
+        )
+
+    def test_on_keeps_the_host_awake_when_the_restored_policy_leaves_exo_off(self):
+        self.manager.flags[tc.EXO] = True
+        self.manager.running.discard(tc.EXO)
+        tc.control("off", self.manager, self.home)
+        result = tc.control("on", self.manager, self.home)
+        self.assertFalse(result["jobs"][tc.EXO]["loaded"])
+        self.assertTrue(result["ci_host_keepawake"]["loaded"])
+
+    def test_status_and_dry_run_report_the_keepawake_without_changing_it(self):
+        status = tc.control("status", self.manager, self.home)
+        self.assertEqual(
+            status["ci_host_keepawake"], {"disabled": True, "loaded": False}
+        )
+        dry = tc.control("off", self.manager, self.home, dry_run=True)
+        self.assertIn(tc.KEEPAWAKE, dry["note"])
+        self.assertEqual(self.manager.events, [])
+
+    def test_on_keeps_the_host_awake_while_a_dock_gate_still_decides_on_exo(self):
+        (self.home / "Library/LaunchAgents" / f"{tc.GATE}.plist").touch()
+        self.manager.flags[tc.GATE] = False
+        self.manager.running.add(tc.GATE)
+        tc.control("off", self.manager, self.home)
+        result = tc.control("on", self.manager, self.home)
+        self.assertFalse(result["jobs"][tc.EXO]["loaded"])
+        self.assertTrue(result["ci_host_keepawake"]["loaded"])
+        # Once the gate has loaded EXO, the next on (no pause to undo) hands back.
+        self.manager.running.add(tc.EXO)
+        settled = tc.control("on", self.manager, self.home)
+        self.assertEqual(
+            settled["ci_host_keepawake"], {"disabled": True, "loaded": False}
+        )
+
+    def test_a_twin_without_the_keepawake_plist_is_unchanged(self):
+        (self.home / "Library/LaunchAgents" / f"{tc.KEEPAWAKE}.plist").unlink()
+        result = tc.control("off", self.manager, self.home)
+        self.assertNotIn("ci_host_keepawake", result)
+        self.assertNotIn(("start", tc.KEEPAWAKE), self.manager.events)
+
+
 if __name__ == "__main__":
     unittest.main()
