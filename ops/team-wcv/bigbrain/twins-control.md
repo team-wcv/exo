@@ -19,6 +19,30 @@ This uses launchd's per-user disabled overrides, not edits to the launch plists,
 RDMA, model files, context windows, power settings or network configuration.
 Stopping EXO also removes its associated caffeinate process.
 
+## A Twin that is also a CI host
+
+SMBPT is a lid-closed MacBook and a local CI/build host. EXO's caffeinate was the
+only thing keeping it awake, so with inference off it slept every few minutes,
+dropped off the tailnet and fell out of CI dispatch. Where
+`~/Library/LaunchAgents/com.teamwcv.ci-host.keepawake.plist` is installed (SMBPT
+only, from the Tooling repo; SMBP is a laptop and never gets it), the same switch
+owns that keep-awake:
+
+- `off` enables and starts the keep-awake before any EXO job stops, so the host
+  is never left without a sleep assertion.
+- `on` disables and stops it only after EXO is loaded again and holds its own
+  caffeinate. If the restored policy leaves EXO off, or a dock gate has not yet
+  loaded it, the keep-awake stays on; a later `on` with no pause to undo hands it
+  back once EXO is running.
+- `status` reports it as `ci_host_keepawake`.
+
+The keep-awake is not part of the pause record, so `on` still restores exactly
+the enablement recorded before the first `off`. It only prevents system sleep on
+AC power (`caffeinate -s`); it never changes pmset settings. Each CI job also
+holds its own sleep assertion while it runs (team-wcv/.github `ci-dispatch.sh`),
+which covers hosts that are awake when the job starts but cannot wake one that is
+already asleep.
+
 `on` restores the enablement recorded before the first `off`. Existing manual
 maintenance disables are preserved. SMBP's dock gate resumes its existing AC
 power/Thunderbolt rule; SMBPT's fallback watcher resumes its existing rule.

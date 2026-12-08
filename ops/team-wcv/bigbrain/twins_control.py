@@ -27,6 +27,13 @@ FALLBACK = "com.teamwcv.laguna-fallback.server"
 # Stop controllers before their children; persistent disable precedes all stops.
 STOP_ORDER = (GATE, WATCHER, GUARD, FALLBACK, EXO)
 HOSTS = ("smbpt", "smbp")
+# A Twin that is also a CI/build host keeps a sleep assertion while inference is
+# off: EXO's caffeinate was the only thing keeping it awake, so without it the
+# lid-closed Mac sleeps every few minutes and drops off the tailnet and out of CI
+# dispatch. Present only where its plist is installed (wc-smbpt, from Tooling);
+# kept apart from STOP_ORDER so the pause record and its exact restore are
+# unchanged.
+KEEPAWAKE = "com.teamwcv.ci-host.keepawake"
 
 
 class JobStatus(TypedDict):
@@ -46,6 +53,7 @@ class BaseStatus(TypedDict):
 
 
 class Status(BaseStatus, total=False):
+    ci_host_keepawake: JobStatus
     dry_run: bool
     requested: str
     stop_order: list[str]
@@ -150,6 +158,11 @@ def job_paths(home: Path) -> dict[str, Path]:
     return {label: path for label, path in paths.items() if path.is_file()}
 
 
+def keepawake_path(home: Path) -> Path | None:
+    path = home / "Library/LaunchAgents" / f"{KEEPAWAKE}.plist"
+    return path if path.is_file() else None
+
+
 def save(path: Path, value: SavedState) -> None:
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, indent=2) + "\n")
@@ -157,10 +170,13 @@ def save(path: Path, value: SavedState) -> None:
 
 
 def snapshot(
-    manager: Launchd, jobs: dict[str, Path], state: SavedState | None
+    manager: Launchd,
+    jobs: dict[str, Path],
+    state: SavedState | None,
+    keepawake: Path | None = None,
 ) -> Status:
     disabled = manager.disabled()
-    return {
+    status: Status = {
         "host": socket.gethostname(),
         "mode": state["mode"] if state else "automatic",
         "jobs": {
@@ -171,6 +187,29 @@ def snapshot(
             for label in jobs
         },
     }
+    if keepawake:
+        status["ci_host_keepawake"] = {
+            "disabled": disabled.get(KEEPAWAKE, False),
+            "loaded": manager.loaded(KEEPAWAKE),
+        }
+    return status
+
+
+def keepawake_loaded(status: Status) -> bool:
+    job = status.get("ci_host_keepawake")
+    return bool(job and job["loaded"])
+
+
+def hold_awake(manager: Launchd, keepawake: Path) -> None:
+    manager.set_disabled(KEEPAWAKE, False)
+    manager.start(KEEPAWAKE, keepawake)
+
+
+def release_awake(manager: Launchd) -> None:
+    # Disabled as well as stopped, so a reboot while inference runs does not
+    # leave a second, operator-invisible sleep assertion behind.
+    manager.set_disabled(KEEPAWAKE, True)
+    manager.stop(KEEPAWAKE)
 
 
 def control(action: str, manager: Launchd, home: Path, dry_run: bool = False) -> Status:
@@ -181,16 +220,22 @@ def control(action: str, manager: Launchd, home: Path, dry_run: bool = False) ->
         )
     state_path = home / ".config/exo/twins-control.json"
     state: SavedState | None = read_state(state_path)
-    before = snapshot(manager, jobs, state)
+    keepawake = keepawake_path(home)
+    before = snapshot(manager, jobs, state, keepawake)
     if action == "status":
         return before
     if dry_run:
-        return {
+        planned: Status = {
             **before,
             "dry_run": True,
             "requested": action,
             "stop_order": [label for label in STOP_ORDER if label in jobs],
         }
+        if keepawake:
+            planned["note"] = (
+                f"off keeps {KEEPAWAKE} running; on releases it once EXO is back"
+            )
+        return planned
 
     if action == "off":
         if not state:
@@ -198,19 +243,31 @@ def control(action: str, manager: Launchd, home: Path, dry_run: bool = False) ->
             # not overwrite it with a partially disabled configuration.
             state = {"mode": "disabling", "previous": before["jobs"]}
             save(state_path, state)
+        # Hold the host awake before EXO's caffeinate goes, so CI never sees a gap.
+        if keepawake:
+            hold_awake(manager, keepawake)
         for label in jobs:
             manager.set_disabled(label, True)
         for label in STOP_ORDER:
             if label in jobs:
                 manager.stop(label)
-        after = snapshot(manager, jobs, state)
+        after = snapshot(manager, jobs, state, keepawake)
         if any(not job["disabled"] or job["loaded"] for job in after["jobs"].values()):
             raise RuntimeError("Twins shutdown incomplete; run status, then retry off")
+        if keepawake and not keepawake_loaded(after):
+            raise RuntimeError(
+                f"{KEEPAWAKE} did not load; this CI host may sleep. Run status, then retry off"
+            )
         state["mode"] = "off"
         save(state_path, state)
         return {**after, "mode": "off"}
 
     if not state:
+        if keepawake and keepawake_loaded(before) and before["jobs"][EXO]["loaded"]:
+            # EXO already holds the host awake; drop a keep-awake left from an
+            # interrupted on so only one switch owns the assertion.
+            release_awake(manager)
+            before = snapshot(manager, jobs, state, keepawake)
         return {
             **before,
             "note": "No operator pause to undo; existing automatic policy retained",
@@ -248,12 +305,17 @@ def control(action: str, manager: Launchd, home: Path, dry_run: bool = False) ->
             continue
         manager.start(label, jobs[label])
         started.append(label)
-    after = snapshot(manager, jobs, state)
+    after = snapshot(manager, jobs, state, keepawake)
     if any(
         after["jobs"][label]["disabled"] != job["disabled"]
         for label, job in previous.items()
     ) or any(not after["jobs"][label]["loaded"] for label in started):
         raise RuntimeError("Twins resume incomplete; pause record retained for retry")
+    # Hand the host back to EXO's own caffeinate only once EXO is loaded; if the
+    # restored policy leaves EXO off, the CI host stays awake on its own.
+    if keepawake and after["jobs"][EXO]["loaded"]:
+        release_awake(manager)
+        after = snapshot(manager, jobs, state, keepawake)
     state_path.unlink()
     return {
         **after,
