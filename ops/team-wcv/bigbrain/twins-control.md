@@ -74,6 +74,23 @@ holds its own sleep assertion while it runs (team-wcv/.github `ci-dispatch.sh`),
 which covers hosts that are awake when the job starts but cannot wake one that is
 already asleep.
 
+### No NAS mounts on SMBPT
+
+SMBPT keeps no wc-nas shares mounted, whether Twins is `on` or `off`. The NFS
+shares mount `hard`, so once one goes stale, anything that touches `/Volumes`
+waits forever. In December 2026 that hung CI builds there for days: an artifact
+upload `mkdir` sat stuck from Dec 2 until Dec 9, and Xcode build plugins froze
+at the same step. What keeps it that way, all in Tooling (`docs/WC-NAS-MOUNTS.md`):
+
+- The mount job skips any host in `NAS_MOUNT_SKIP_HOSTS` (default `wc-smbpt`),
+  and its agent `com.jj.mount-wc-nas-shares` is `launchctl disable`d on SMBPT.
+- `CI_ARTIFACTS=off` in SMBPT's `~/.zshenv` stub stops CI from keeping
+  failed-run artifacts there. Other CI hosts still keep theirs.
+
+Neither `exo-twins on` nor `off` touches the mounts, and nothing in EXO or CI on
+SMBPT reads from them. To use a share on SMBPT, mount it by hand in Finder and
+unmount it when you're done.
+
 ## Cat Mode visibility
 
 Cat Mode is a separate, bounded warm-up feature. On December 2, the live
