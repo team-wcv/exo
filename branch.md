@@ -1,8 +1,5 @@
----
-branch: feat/twins-off-keeps-ci-host
-status: active
-scope: exo-twins off keeps a CI/build Twin (wc-smbpt) awake with its own keep-awake job; on hands the host back to EXO's caffeinate once EXO is loaded. Same switch, same pause-record semantics.
-orchestraitor:
-  ticket: pending
-pull_request: https://github.com/team-wcv/exo/pull/71
----
+# docs/smbpt-no-nas-mounts
+
+- Scope: document that wc-smbpt keeps no wc-nas mounts, for the Twins switch.
+- Ticket: operator directive (JJ, 2026-12-09)
+- PR: pending
